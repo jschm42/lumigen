@@ -23,7 +23,6 @@ const dragStartY = ref<number>(0)
 const initialTranslateX = ref<number>(0)
 const initialTranslateY = ref<number>(0)
 
-const imgRef = ref<HTMLImageElement | null>(null)
 const isCopied = ref<boolean>(false)
 const isDownloading = ref<boolean>(false)
 const isVideo = computed(() => !!imageViewerStore.activeAsset?.mime?.startsWith('video/'))
@@ -486,7 +485,6 @@ onUnmounted(() => {
             />
             <img
               v-else
-              ref="imgRef"
               :src="imageViewerStore.imageUrl"
               :alt="promptText"
               class="max-h-[85vh] max-w-[85vw] object-contain rounded-lg shadow-2xl pointer-events-auto"
