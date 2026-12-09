@@ -69,7 +69,7 @@ No session handshake is needed between calls.
 
 | Tool | Purpose |
 |---|---|
-| `list_models` | Configured image models (`id`, `name`, `provider`, `model`) |
+| `list_models` | Configured image models (`id`, `name`, `provider`, `model`, `capabilities` such as `image_input` and `svg_output`) |
 | `list_profiles` | Profiles (`id`, `name`) with model, aspect ratio, image count, base prompt and categories |
 | `list_categories` | Gallery categories (`id`, `name`) |
 | `list_sessions` | Most recently used Lumigen sessions (`id`, `name`), newest first; `limit` (default 50) |
@@ -88,6 +88,7 @@ No session handshake is needed between calls.
 | `negative_prompt` | string | profile's | Things to avoid |
 | `aspect_ratio` | string | profile's format | For example `16:9`. If neither the call nor the profile sets one (profile format "Auto"), none is sent and the prompt and model decide |
 | `resolution` | string | `1K` | Provider size tier such as `1K`, `2K`, `4K` (where supported) |
+| `output_format` | string | profile's / `png` | Output format: `png`, `jpeg`, `webp`, or `svg` (for vector-capable models with `svg_output` capability) |
 | `n_images` | int | profile's | 1 to 8 |
 | `seed` | int | profile's | Fixed seed |
 | `session` | string | new session per call | Session name (or session ID). Calls with the same name (case-insensitive) land in the same Lumigen session; it is created on first use. Max. 200 characters. Without it, each call gets a new session titled after the prompt. `session_title` is accepted as an alias |

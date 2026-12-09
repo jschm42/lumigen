@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { Shapes } from 'lucide-vue-next'
 import { useGenerateStore } from '@/stores/generate'
 import { useProfilesStore } from '@/stores/profiles'
 import { galleryApi } from '@/api/gallery'
@@ -10,6 +11,10 @@ const generateStore = useGenerateStore()
 const profilesStore = useProfilesStore()
 
 const VIDEO_DURATIONS = [4, 5, 6, 8, 10].map((seconds) => ({ value: seconds, label: `${seconds}s` }))
+const SVG_OUTPUT_OPTIONS = [
+  { value: '', label: 'PNG (Raster)' },
+  { value: 'svg', label: 'SVG (Vector)' },
+]
 
 const modelOptions = computed(() => [
   { value: '', label: 'Select model...' },
@@ -95,6 +100,15 @@ watch(
   }
 )
 
+watch(
+  () => generateStore.supportsSvgOutput,
+  (supported) => {
+    if (!supported && generateStore.outputFormat === 'svg') {
+      generateStore.outputFormat = ''
+    }
+  }
+)
+
 function isLockedCategory(catId: number): boolean {
   return generateStore.profileLockedCategoryIds.includes(catId)
 }
@@ -172,6 +186,24 @@ const selectedCategorySummaryTitle = computed(() => {
         />
         Audio
       </label>
+    </div>
+
+    <!-- SVG output format selector: shown for vector-capable models (e.g. Nano Banana 3) -->
+    <div
+      v-if="generateStore.supportsSvgOutput"
+      class="flex items-center gap-2 rounded-xl border border-sky-300/70 bg-sky-50/70 px-2.5 py-1.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200"
+      data-testid="svg-format-controls"
+    >
+      <Shapes class="size-3.5 shrink-0" aria-hidden="true" />
+      <span class="font-semibold">Format</span>
+      <Select
+        v-model="generateStore.outputFormat"
+        :options="SVG_OUTPUT_OPTIONS"
+        size="sm"
+        class="w-32"
+        aria-label="Output format"
+        data-testid="output-format-select"
+      />
     </div>
 
     <!-- Profile Selector -->

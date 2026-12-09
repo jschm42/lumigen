@@ -18,6 +18,8 @@ from app.providers.base import (
     ProviderImage,
     ProviderRateLimitError,
     ProviderServiceUnavailableError,
+    extract_inline_svg_documents,
+    probe_svg_dimensions,
 )
 
 
@@ -43,8 +45,17 @@ class GoogleAdapter(ProviderAdapter):
         )
         self._log_request("GET", url, headers)
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(url, headers=headers, params=params)
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.get(url, headers=headers, params=params)
+        except httpx.TimeoutException as exc:
+            raise ProviderServiceUnavailableError(
+                "Google models request timed out."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ProviderServiceUnavailableError(
+                f"Google models request failed: {exc}"
+            ) from exc
 
         if response.status_code >= 400:
             message = self._extract_error_message(response)
@@ -72,7 +83,12 @@ class GoogleAdapter(ProviderAdapter):
             all_models.append(normalized)
 
             lowered = normalized.lower()
-            is_image = "predict" in method_values or "image" in lowered or "imagen" in lowered
+            is_image = (
+                "predict" in method_values
+                or "image" in lowered
+                or "imagen" in lowered
+                or "nano-banana" in lowered
+            )
             if is_image:
                 image_models.append(normalized)
             if "generateContent" in method_values and not is_image:
@@ -80,6 +96,7 @@ class GoogleAdapter(ProviderAdapter):
 
         if image_only:
             return image_models or all_models or [
+                "gemini-nano-banana-3",
                 "gemini-2.0-flash-preview-image-generation",
                 "imagen-3.0-generate-002",
             ]
@@ -155,6 +172,10 @@ class GoogleAdapter(ProviderAdapter):
             return raw.split("/", 1)[1]
         return raw
 
+    def _is_nano_banana_3(self, model_name: str) -> bool:
+        """Return True when *model_name* targets Gemini Nano Banana 3."""
+        return "nano-banana-3" in (model_name or "").lower()
+
     def _build_payload(self, request: ProviderGenerationRequest, use_predict: bool) -> dict[str, Any]:
         if use_predict:
             return self._build_predict_payload(request)
@@ -181,10 +202,21 @@ class GoogleAdapter(ProviderAdapter):
         if request.seed is not None:
             generation_config["seed"] = int(request.seed)
 
-        if isinstance(request.params, dict):
-            image_config = self._normalize_image_config(request.params.get("image_config"))
-            if image_config:
-                generation_config["imageConfig"] = image_config
+        image_config = (
+            self._normalize_image_config(request.params.get("image_config"))
+            if isinstance(request.params, dict)
+            else {}
+        )
+        if request.aspect_ratio and request.aspect_ratio.strip() and "aspectRatio" not in image_config:
+            image_config["aspectRatio"] = request.aspect_ratio.strip()
+
+        normalized_format = self._normalize_output_format(request.output_format)
+        model_name = self._normalize_model_name(request.model)
+        if normalized_format == "svg" and self._is_nano_banana_3(model_name):
+            image_config.setdefault("task", "SVG_LAYERING")
+
+        if image_config:
+            generation_config["imageConfig"] = image_config
 
         payload: dict[str, Any] = {
             "contents": [{"role": "user", "parts": parts}],
@@ -233,11 +265,26 @@ class GoogleAdapter(ProviderAdapter):
             "image_size": "imageSize",
             "aspectRatio": "aspectRatio",
             "imageSize": "imageSize",
+            "task": "task",
+            "background": "background",
+            "output_mime_type": "outputMimeType",
+            "outputMimeType": "outputMimeType",
         }
         for key, raw in value.items():
             if raw is None:
                 continue
             target_key = key_map.get(str(key), str(key))
+            if target_key == "imageSize" and isinstance(raw, str):
+                size_str = raw.strip()
+                if not size_str:
+                    continue
+                if size_str.upper() == "0.5K":
+                    normalized[target_key] = "512"
+                elif size_str.lower().endswith("k"):
+                    normalized[target_key] = size_str.upper()
+                else:
+                    normalized[target_key] = size_str
+                continue
             normalized[target_key] = raw
         return normalized
 
@@ -246,13 +293,14 @@ class GoogleAdapter(ProviderAdapter):
         body: dict[str, Any],
         request: ProviderGenerationRequest,
     ) -> list[ProviderImage]:
-        blobs = self._collect_image_blobs(body)
+        normalized_format = self._normalize_output_format(request.output_format)
+        blobs = self._collect_image_blobs(body, output_format=normalized_format)
         if not blobs:
             raise ProviderError("Google returned no generated image data.")
 
         fallback_width = int(request.width) if request.width else 1024
         fallback_height = int(request.height) if request.height else 1024
-        default_mime = self._mime_from_format(self._normalize_output_format(request.output_format))
+        default_mime = self._mime_from_format(normalized_format)
         images: list[ProviderImage] = []
         for index, blob in enumerate(blobs, start=1):
             try:
@@ -272,8 +320,15 @@ class GoogleAdapter(ProviderAdapter):
             )
         return images
 
-    def _collect_image_blobs(self, body: dict[str, Any]) -> list[dict[str, str]]:
+    def _collect_image_blobs(
+        self,
+        body: dict[str, Any],
+        *,
+        output_format: str = "png",
+    ) -> list[dict[str, str]]:
         blobs: list[dict[str, str]] = []
+        thought_blobs: list[dict[str, str]] = []
+        inline_svg_texts: list[str] = []
 
         candidates = body.get("candidates")
         if isinstance(candidates, list):
@@ -289,14 +344,22 @@ class GoogleAdapter(ProviderAdapter):
                 for part in parts:
                     if not isinstance(part, dict):
                         continue
+                    is_thought = part.get("thought") is True
                     inline_data = part.get("inlineData") or part.get("inline_data")
-                    if not isinstance(inline_data, dict):
+                    if isinstance(inline_data, dict):
+                        data = inline_data.get("data")
+                        if isinstance(data, str) and data.strip():
+                            mime = inline_data.get("mimeType") or inline_data.get("mime_type")
+                            entry = {"data": data, "mime": str(mime or "image/png")}
+                            if is_thought:
+                                thought_blobs.append(entry)
+                            else:
+                                blobs.append(entry)
                         continue
-                    data = inline_data.get("data")
-                    if not isinstance(data, str) or not data.strip():
-                        continue
-                    mime = inline_data.get("mimeType") or inline_data.get("mime_type")
-                    blobs.append({"data": data, "mime": str(mime or "image/png")})
+                    if output_format == "svg" and not is_thought:
+                        text_part = part.get("text")
+                        if isinstance(text_part, str) and text_part.strip():
+                            inline_svg_texts.append(text_part)
 
         predictions = body.get("predictions")
         if isinstance(predictions, list):
@@ -320,17 +383,30 @@ class GoogleAdapter(ProviderAdapter):
                         mime = image_obj.get("mimeType") or image_obj.get("mime_type")
                         blobs.append({"data": image_data, "mime": str(mime or "image/png")})
 
-        return blobs
+        if output_format == "svg":
+            has_svg_blob = any(b.get("mime", "").lower() == "image/svg+xml" for b in blobs)
+            if not has_svg_blob and inline_svg_texts:
+                for text_block in inline_svg_texts:
+                    for svg_doc in extract_inline_svg_documents(text_block):
+                        encoded = base64.b64encode(svg_doc.encode("utf-8")).decode("ascii")
+                        blobs.append({"data": encoded, "mime": "image/svg+xml"})
+            svg_blobs = [b for b in blobs if b.get("mime", "").lower() == "image/svg+xml"]
+            if svg_blobs:
+                return svg_blobs
+
+        return blobs or thought_blobs
 
     def _normalize_output_format(self, value: str | None) -> str:
         raw = (value or "png").strip().lower().lstrip(".")
         if raw in {"jpg", "jpeg"}:
             return "jpeg"
-        if raw in {"png", "webp"}:
+        if raw in {"png", "webp", "svg"}:
             return raw
         return "png"
 
     def _mime_from_format(self, fmt: str) -> str:
+        if fmt == "svg":
+            return "image/svg+xml"
         if fmt == "jpeg":
             return "image/jpeg"
         if fmt == "webp":
@@ -347,6 +423,9 @@ class GoogleAdapter(ProviderAdapter):
             with Image.open(BytesIO(image_bytes)) as image:
                 return int(image.width), int(image.height)
         except (UnidentifiedImageError, OSError, ValueError):
+            svg_dims = probe_svg_dimensions(image_bytes)
+            if svg_dims is not None:
+                return svg_dims
             return int(fallback_width), int(fallback_height)
 
     def _extract_error_message(self, response: httpx.Response) -> str:

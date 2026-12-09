@@ -8,6 +8,7 @@ export interface SubmitGenerationPayload {
   model_config_id?: number | null
   aspect_ratio?: string
   resolution?: string
+  output_format?: string
   image_size?: string
   fal_aspect_ratio?: string
   fal_resolution?: string
@@ -56,6 +57,7 @@ export const generationApi = {
     if (payload.model_config_id != null) formData.append('model_config_id', String(payload.model_config_id))
     if (payload.aspect_ratio) formData.append('aspect_ratio', payload.aspect_ratio)
     if (payload.resolution) formData.append('resolution', payload.resolution)
+    if (payload.output_format) formData.append('output_format', payload.output_format)
     if (payload.image_size) formData.append('image_size', payload.image_size)
     if (payload.fal_aspect_ratio) formData.append('fal_aspect_ratio', payload.fal_aspect_ratio)
     if (payload.fal_resolution) formData.append('fal_resolution', payload.fal_resolution)

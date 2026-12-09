@@ -55,6 +55,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.api import api_router
 from app.api.generation import generation_service as api_generation_service
+from app.cli import sanitize_docker_tls_env
 from app.config import get_settings
 from app.db import crud
 from app.db.engine import SessionLocal, get_session, init_db
@@ -94,6 +95,7 @@ from app.utils.paths import ensure_dir
 from app.utils.slugify import slugify
 
 logger = logging.getLogger(__name__)
+sanitize_docker_tls_env()
 settings = get_settings()
 
 logging.basicConfig(
@@ -125,17 +127,21 @@ APP_COPYRIGHT_TEXT = "(c) 2026 by Jean Schmitz"
 EXPAND_SUPPORTED_PROVIDERS = {"openai"}
 OPENROUTER_ALLOWED_ASPECT_RATIOS = {
     "1:1",
+    "1:4",
+    "1:8",
     "2:3",
     "3:2",
     "3:4",
+    "4:1",
     "4:3",
     "4:5",
     "5:4",
+    "8:1",
     "9:16",
     "16:9",
     "21:9",
 }
-OPENROUTER_ALLOWED_IMAGE_SIZES = {"1K", "2K", "4K"}
+OPENROUTER_ALLOWED_IMAGE_SIZES = {"0.5K", "1K", "2K", "4K"}
 GOOGLE_ALLOWED_ASPECT_RATIOS = {
     "1:1",
     "1:4",
@@ -910,6 +916,8 @@ def apply_google_image_config(
 
     ratio_value = (google_aspect_ratio or "").strip()
     resolution_value = (google_resolution or "").strip().upper()
+    if resolution_value == "0.5K":
+        resolution_value = "512"
 
     if ratio_value and ratio_value not in GOOGLE_ALLOWED_ASPECT_RATIOS:
         raise ValueError("Invalid Google aspect ratio selected")

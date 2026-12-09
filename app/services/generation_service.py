@@ -939,8 +939,8 @@ class GenerationService:
                             if is_video
                             else (
                                 "svg"
-                                if is_svg or image_mime == "image/svg+xml" or output_format == "svg"
-                                else output_format
+                                if is_svg or image_mime == "image/svg+xml"
+                                else ("png" if output_format == "svg" else output_format)
                             )
                         ),
                     )
@@ -2402,10 +2402,15 @@ class GenerationService:
             )
 
         # Vector SVGs are stored as-is; Pillow cannot decode them.
+        mime_lower = (fallback_mime or "").lower()
+        fmt_lower = (output_format or "").strip().lower().lstrip(".")
         is_svg = (
-            (fallback_mime or "").lower() == "image/svg+xml"
-            or output_format == "svg"
+            mime_lower == "image/svg+xml"
             or (data.lstrip().startswith((b"<svg", b"<?xml")) and b"<svg" in data[:1000])
+            or (
+                fmt_lower == "svg"
+                and mime_lower not in {"image/png", "image/jpeg", "image/webp", "image/gif"}
+            )
         )
         if is_svg:
             return (
@@ -2420,6 +2425,8 @@ class GenerationService:
                 normalized = ImageOps.exif_transpose(source)
                 width, height = normalized.size
                 target = self._normalized_output_format(output_format)
+                if target == "svg":
+                    target = "png"
                 pil_format = self._pil_format_from_output(target)
                 if pil_format == "JPEG" and normalized.mode not in {"RGB", "L"}:
                     normalized = normalized.convert("RGB")
@@ -2452,9 +2459,11 @@ class GenerationService:
         mime = str(getattr(image, "mime", "") or "").lower()
         data = getattr(image, "data", b"") or b""
         fmt = (output_format or "").strip().lower().lstrip(".")
-        if mime == "image/svg+xml" or fmt == "svg":
+        if mime == "image/svg+xml":
             return True
         if data and data.lstrip().startswith((b"<svg", b"<?xml")) and b"<svg" in data[:1000]:
+            return True
+        if fmt == "svg" and mime not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
             return True
         return False
 

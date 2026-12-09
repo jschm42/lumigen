@@ -5,6 +5,7 @@ import logging
 import re
 from io import BytesIO
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from PIL import Image, UnidentifiedImageError
@@ -19,6 +20,8 @@ from app.providers.base import (
     ProviderImage,
     ProviderRateLimitError,
     ProviderServiceUnavailableError,
+    extract_inline_svg_documents,
+    probe_svg_dimensions,
 )
 
 OPENROUTER_IMAGES_ALLOWED_ASPECT_RATIOS = {
@@ -73,8 +76,17 @@ class OpenRouterAdapter(ProviderAdapter):
         )
         self._log_request("GET", url, headers)
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(url, headers=headers)
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.get(url, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise ProviderServiceUnavailableError(
+                "OpenRouter models request timed out."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ProviderServiceUnavailableError(
+                f"OpenRouter models request failed: {exc}"
+            ) from exc
 
         if response.status_code >= 400:
             message = self._extract_error_message(response)
@@ -157,6 +169,14 @@ class OpenRouterAdapter(ProviderAdapter):
                 retry_payload.pop("size", None)
                 response = await client.post(url, headers=headers, json=retry_payload)
                 payload = retry_payload
+            for _ in range(2):
+                svg_retry_payload = self._retry_payload_without_svg_task_or_format(
+                    response, payload
+                )
+                if svg_retry_payload is None:
+                    break
+                response = await client.post(url, headers=headers, json=svg_retry_payload)
+                payload = svg_retry_payload
 
             if response.status_code == 429:
                 raise ProviderRateLimitError("OpenRouter rate limit reached (429).")
@@ -238,23 +258,13 @@ class OpenRouterAdapter(ProviderAdapter):
                 )
 
             fallback_width, fallback_height = self._resolve_dimensions(request)
-            images: list[ProviderImage] = []
-            for idx, image_ref in enumerate(image_refs, start=1):
-                image_bytes, mime = await self._read_image_payload(
-                    client, image_ref, idx
-                )
-                width, height = self._probe_dimensions(
-                    image_bytes, fallback_width, fallback_height
-                )
-                images.append(
-                    ProviderImage(
-                        data=image_bytes,
-                        mime=mime,
-                        width=width,
-                        height=height,
-                        meta={"provider": self.name, "index": idx},
-                    )
-                )
+            images = await self._decode_image_refs(
+                client,
+                image_refs,
+                fallback_width,
+                fallback_height,
+                output_format=normalized_output_format,
+            )
 
         return ProviderGenerationResult(
             images=images,
@@ -288,17 +298,35 @@ class OpenRouterAdapter(ProviderAdapter):
             "n": max(1, int(request.n_images)),
         }
 
-        image_config = (
+        raw_image_config = (
             request.params.get("image_config")
             if isinstance(request.params, dict)
             else None
         )
+        image_config: dict[str, Any] = (
+            dict(raw_image_config) if isinstance(raw_image_config, dict) else {}
+        )
+        if "image_size" in image_config and isinstance(image_config["image_size"], str):
+            size_str = image_config["image_size"].strip()
+            if size_str:
+                image_config["image_size"] = size_str.upper()
+            else:
+                image_config.pop("image_size", None)
+        if (
+            request.aspect_ratio
+            and request.aspect_ratio.strip()
+            and "aspect_ratio" not in image_config
+            and request.aspect_ratio.strip() in OPENROUTER_IMAGES_ALLOWED_ASPECT_RATIOS
+        ):
+            image_config["aspect_ratio"] = request.aspect_ratio.strip()
+
+        output_format = self._normalize_output_format(request.output_format)
+        if output_format == "svg" and "nano-banana-3" in (request.model or "").lower():
+            image_config.setdefault("task", "SVG_LAYERING")
+
         has_image_config_dimensions = (
-            isinstance(image_config, dict)
-            and (
-                str(image_config.get("aspect_ratio") or "").strip() != ""
-                or str(image_config.get("image_size") or "").strip() != ""
-            )
+            str(image_config.get("aspect_ratio") or "").strip() != ""
+            or str(image_config.get("image_size") or "").strip() != ""
         )
         explicit_dimensions = self._explicit_dimensions(request)
         if explicit_dimensions and not has_image_config_dimensions:
@@ -310,12 +338,16 @@ class OpenRouterAdapter(ProviderAdapter):
         if request.seed is not None:
             payload["seed"] = int(request.seed)
 
-        output_format = self._normalize_output_format(request.output_format)
         if output_format:
             payload["output_format"] = output_format
 
+        if image_config:
+            payload["image_config"] = image_config
+
         if isinstance(request.params, dict):
             for key, value in request.params.items():
+                if key == "image_config":
+                    continue
                 if key not in payload and value is not None:
                     payload[key] = value
 
@@ -378,9 +410,12 @@ class OpenRouterAdapter(ProviderAdapter):
     def _extract_image_refs_from_message_content(
         self, value: Any, output_format: str
     ) -> list[str]:
+        allow_inline_svg = output_format == "svg"
         refs: list[str] = []
         if isinstance(value, str):
-            refs.extend(self._extract_refs_from_text(value))
+            refs.extend(
+                self._extract_refs_from_text(value, allow_inline_svg=allow_inline_svg)
+            )
             return refs
 
         if not isinstance(value, list):
@@ -388,7 +423,11 @@ class OpenRouterAdapter(ProviderAdapter):
 
         for part in value:
             if isinstance(part, str):
-                refs.extend(self._extract_refs_from_text(part))
+                refs.extend(
+                    self._extract_refs_from_text(
+                        part, allow_inline_svg=allow_inline_svg
+                    )
+                )
                 continue
             if not isinstance(part, dict):
                 continue
@@ -400,7 +439,11 @@ class OpenRouterAdapter(ProviderAdapter):
                 continue
             text_value = part.get("text")
             if isinstance(text_value, str):
-                refs.extend(self._extract_refs_from_text(text_value))
+                refs.extend(
+                    self._extract_refs_from_text(
+                        text_value, allow_inline_svg=allow_inline_svg
+                    )
+                )
                 continue
             if part_type:
                 continue
@@ -430,7 +473,11 @@ class OpenRouterAdapter(ProviderAdapter):
 
         for item in value:
             if isinstance(item, str):
-                refs.extend(self._extract_refs_from_text(item))
+                refs.extend(
+                    self._extract_refs_from_text(
+                        item, allow_inline_svg=(output_format == "svg")
+                    )
+                )
                 continue
             if not isinstance(item, dict):
                 continue
@@ -469,7 +516,9 @@ class OpenRouterAdapter(ProviderAdapter):
 
         text = image_obj.get("text")
         if isinstance(text, str) and text.strip():
-            refs = self._extract_refs_from_text(text)
+            refs = self._extract_refs_from_text(
+                text, allow_inline_svg=(output_format == "svg")
+            )
             if refs:
                 return refs[0]
 
@@ -500,7 +549,9 @@ class OpenRouterAdapter(ProviderAdapter):
             return self._to_data_url(raw, output_format)
         return None
 
-    def _extract_refs_from_text(self, value: str) -> list[str]:
+    def _extract_refs_from_text(
+        self, value: str, *, allow_inline_svg: bool = False
+    ) -> list[str]:
         refs: list[str] = []
         if not value:
             return refs
@@ -511,11 +562,33 @@ class OpenRouterAdapter(ProviderAdapter):
             if isinstance(match, str) and match.strip():
                 refs.append(match.strip())
 
-        for match in re.findall(r"!\[[^\]]*\]\((https?://[^)]+)\)", value):
+        for match in re.findall(
+            r"data:image/svg\+xml(?:;[a-zA-Z0-9.+=-]+)*,[^\s)\"']+",
+            value,
+            flags=re.IGNORECASE,
+        ):
+            if isinstance(match, str) and match.strip() and ";base64," not in match.lower():
+                refs.append(match.strip())
+
+        text_for_urls = value
+        if "<svg" in value.lower():
+            text_for_urls = re.sub(
+                r"<svg\b[^>]*>[\s\S]*?</svg>",
+                " ",
+                value,
+                flags=re.IGNORECASE,
+            )
+
+        if allow_inline_svg or ("<svg" in value.lower() and "</svg>" in value.lower()):
+            for svg_doc in extract_inline_svg_documents(value):
+                encoded = base64.b64encode(svg_doc.encode("utf-8")).decode("ascii")
+                refs.append(f"data:image/svg+xml;base64,{encoded}")
+
+        for match in re.findall(r"!\[[^\]]*\]\((https?://[^)]+)\)", text_for_urls):
             if isinstance(match, str) and match.strip():
                 refs.append(match.strip())
 
-        for match in re.findall(r"https?://[^\s)\]>\"]+", value):
+        for match in re.findall(r"https?://[^\s)\]>\"]+", text_for_urls):
             if isinstance(match, str) and match.strip():
                 refs.append(match.strip())
 
@@ -574,6 +647,39 @@ class OpenRouterAdapter(ProviderAdapter):
             f"OpenRouter image reference at index {idx} had unsupported format."
         )
 
+    async def _decode_image_refs(
+        self,
+        client: httpx.AsyncClient,
+        image_refs: list[str],
+        fallback_width: int,
+        fallback_height: int,
+        *,
+        output_format: str,
+    ) -> list[ProviderImage]:
+        """Download or decode image references and prefer SVG vector outputs when requested."""
+        images: list[ProviderImage] = []
+        for idx, image_ref in enumerate(image_refs, start=1):
+            image_bytes, mime = await self._read_image_payload(client, image_ref, idx)
+            width, height = self._probe_dimensions(
+                image_bytes, fallback_width, fallback_height
+            )
+            images.append(
+                ProviderImage(
+                    data=image_bytes,
+                    mime=mime,
+                    width=width,
+                    height=height,
+                    meta={"provider": self.name, "index": idx},
+                )
+            )
+        if output_format == "svg":
+            svg_images = [
+                img for img in images if (img.mime or "").lower() == "image/svg+xml"
+            ]
+            if svg_images:
+                return svg_images
+        return images
+
     def _decode_data_url(self, image_ref: str, idx: int) -> tuple[bytes, str]:
         match = re.match(
             r"^data:(?P<mime>[^;]+);base64,(?P<data>.+)$",
@@ -581,6 +687,16 @@ class OpenRouterAdapter(ProviderAdapter):
             flags=re.IGNORECASE | re.DOTALL,
         )
         if not match:
+            svg_match = re.match(
+                r"^data:(?P<mime>image/svg\+xml)(?:;[^,]*)?,(?P<data>.+)$",
+                image_ref,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            if svg_match:
+                svg_text = unquote(svg_match.group("data").strip())
+                svg_bytes = svg_text.encode("utf-8")
+                if svg_bytes:
+                    return svg_bytes, "image/svg+xml"
             raise ProviderError(
                 f"OpenRouter image payload at index {idx} was not a valid base64 data URL."
             )
@@ -638,18 +754,22 @@ class OpenRouterAdapter(ProviderAdapter):
                 if width > 0 and height > 0:
                     return int(width), int(height)
         except (UnidentifiedImageError, OSError):
-            pass
+            svg_dims = probe_svg_dimensions(image_bytes)
+            if svg_dims is not None:
+                return svg_dims
         return fallback_width, fallback_height
 
     def _normalize_output_format(self, value: str | None) -> str:
         raw = (value or "png").strip().lower().lstrip(".")
         if raw in {"jpg", "jpeg"}:
             return "jpeg"
-        if raw in {"png", "webp"}:
+        if raw in {"png", "webp", "svg"}:
             return raw
         return "png"
 
     def _mime_from_output_format(self, output_format: str) -> str:
+        if output_format == "svg":
+            return "image/svg+xml"
         if output_format == "jpeg":
             return "image/jpeg"
         if output_format == "webp":
@@ -704,6 +824,50 @@ class OpenRouterAdapter(ProviderAdapter):
         )
         is_param_validation = any(token in message for token in keywords)
         return touches_dimensions and is_param_validation
+
+    def _retry_payload_without_svg_task_or_format(
+        self, response: httpx.Response, payload: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Return a stripped retry payload when OpenRouter rejects SVG task or output_format."""
+        if response.status_code not in {400, 422}:
+            return None
+        message = self._extract_error_message(response).lower()
+        keywords = (
+            "unknown",
+            "unsupported",
+            "invalid",
+            "not allowed",
+            "not supported",
+            "not permitted",
+            "extra inputs",
+            "unexpected",
+            "unrecognized",
+            "extra_forbidden",
+        )
+        if not any(token in message for token in keywords):
+            return None
+
+        image_config = payload.get("image_config")
+        if (
+            isinstance(image_config, dict)
+            and "task" in image_config
+            and ("task" in message or "image_config" in message)
+        ):
+            retry_payload = dict(payload)
+            updated_config = dict(image_config)
+            updated_config.pop("task", None)
+            if updated_config:
+                retry_payload["image_config"] = updated_config
+            else:
+                retry_payload.pop("image_config", None)
+            return retry_payload
+
+        if payload.get("output_format") == "svg" and "output_format" in message:
+            retry_payload = dict(payload)
+            retry_payload.pop("output_format", None)
+            return retry_payload
+
+        return None
 
     def _should_retry_empty_success_with_image_only(
         self, payload: dict[str, Any]
@@ -806,17 +970,36 @@ class OpenRouterAdapter(ProviderAdapter):
         }
 
         aspect_ratio = None
+        resolution = None
         if isinstance(request.params, dict):
             image_config = request.params.get("image_config")
             if isinstance(image_config, dict):
                 aspect_ratio = image_config.get("aspect_ratio")
+                resolution = image_config.get("image_size")
             if not aspect_ratio:
                 aspect_ratio = request.params.get("aspect_ratio")
+            if not resolution:
+                resolution = request.params.get("resolution")
+
+        if not aspect_ratio and request.aspect_ratio:
+            aspect_ratio = request.aspect_ratio
 
         if aspect_ratio:
             ratio_str = str(aspect_ratio).strip()
             if ratio_str in OPENROUTER_IMAGES_ALLOWED_ASPECT_RATIOS:
                 payload["aspect_ratio"] = ratio_str
+
+        if resolution:
+            res_str = str(resolution).strip().upper()
+            if res_str:
+                payload["resolution"] = res_str
+
+        output_format = self._normalize_output_format(request.output_format)
+        if output_format == "svg" or (
+            request.output_format
+            and str(request.output_format).strip().lower().lstrip(".") not in {"", "png"}
+        ):
+            payload["output_format"] = output_format
 
         if request.seed is not None:
             payload["seed"] = int(request.seed)
@@ -885,23 +1068,13 @@ class OpenRouterAdapter(ProviderAdapter):
             )
 
         fallback_width, fallback_height = self._resolve_dimensions(request)
-        images: list[ProviderImage] = []
-        for idx, image_ref in enumerate(image_refs, start=1):
-            image_bytes, mime = await self._read_image_payload(
-                client, image_ref, idx
-            )
-            width, height = self._probe_dimensions(
-                image_bytes, fallback_width, fallback_height
-            )
-            images.append(
-                ProviderImage(
-                    data=image_bytes,
-                    mime=mime,
-                    width=width,
-                    height=height,
-                    meta={"provider": self.name, "index": idx},
-                )
-            )
+        images = await self._decode_image_refs(
+            client,
+            image_refs,
+            fallback_width,
+            fallback_height,
+            output_format=normalized_output_format,
+        )
 
         return ProviderGenerationResult(
             images=images,

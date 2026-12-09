@@ -60,7 +60,7 @@ export interface ModelConfig {
   supported_resolutions: string[]
   generic_params?: Record<string, any>
   fal_params?: Record<string, any>
-  /** e.g. ["image"], ["image", "image_input"] or ["video"]. */
+  /** e.g. ["image"], ["image", "image_input"], ["image", "image_input", "svg_output"] or ["video"]. */
   capabilities?: string[]
   /** Admin override for reference-image support; null = auto-detect from the model ID. */
   supports_image_input?: boolean | null
@@ -229,6 +229,7 @@ export interface Generation {
   provider?: string
   aspect_ratio?: string
   resolution?: string
+  output_format?: string
   seed?: number | string
   n_images?: number | null
   profile_name?: string | null

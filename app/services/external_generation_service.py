@@ -50,6 +50,7 @@ class ExternalImageRequest:
     negative_prompt: str | None = None
     aspect_ratio: str | None = None
     resolution: str | None = None
+    output_format: str | None = None
     n_images: int | None = None
     seed: int | None = None
     session: str | None = None
@@ -74,6 +75,9 @@ class ExternalGenerationService:
                 "provider": cfg.provider,
                 "model": cfg.model,
                 "supports_image_input": cfg.supports_image_input,
+                "capabilities": self.generation_service.registry.capabilities_for(
+                    cfg.provider, cfg.model, getattr(cfg, "supports_image_input", None)
+                ),
             }
             for cfg in crud.list_model_configs(session)
         ]
@@ -301,6 +305,12 @@ class ExternalGenerationService:
             overrides["aspect_ratio"] = aspect_ratio
         overrides["resolution"] = resolution
 
+        if request.output_format is not None and str(request.output_format).strip():
+            fmt = str(request.output_format).strip().lower().lstrip(".")
+            if fmt not in {"png", "jpeg", "jpg", "webp", "svg"}:
+                raise ExternalGenerationError(f"Unsupported output_format '{request.output_format}'.")
+            overrides["output_format"] = fmt
+
         if request.n_images is not None:
             overrides["n_images"] = max(1, min(MAX_IMAGES_PER_REQUEST, int(request.n_images)))
         if request.seed is not None:
@@ -497,4 +507,5 @@ def _mime_from_suffix(suffix: str) -> str | None:
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".gif": "image/gif",
+        ".svg": "image/svg+xml",
     }.get(suffix.lower())

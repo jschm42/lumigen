@@ -11,6 +11,9 @@ services:
       PROXY_HEADERS_TRUSTED_HOSTS: "*"
       # nginx handles TLS termination — cookies are HTTPS-only.
       SESSION_HTTPS_ONLY: "true"
+      # Clear Docker host TLS cert paths from .env so OpenSSL/httpx keep the system CA bundle.
+      SSL_CERT_FILE: ""
+      SSL_KEY_FILE: ""
     env_file:
       - .env
     volumes:

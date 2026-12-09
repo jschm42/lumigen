@@ -66,8 +66,8 @@ const customUpscaleOption = computed(() => {
 })
 
 
-const openRouterRatios = ['', '1:1', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']
-const openRouterSizes = ['', '1K', '2K', '4K']
+const openRouterRatios = ['', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9']
+const openRouterSizes = ['', '0.5K', '1K', '2K', '4K']
 
 const falRatios = ['', 'auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8']
 const falResolutions = ['', '0.5K', '1K', '2K', '4K']

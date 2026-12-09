@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -279,6 +280,21 @@ class ProviderAdapter(ABC):
         "qwen-image",
     )
 
+    #: Substrings that identify a model ID as capable of producing vector SVG output.
+    _SVG_OUTPUT_MODEL_TOKENS: tuple[str, ...] = (
+        "nano-banana-3",
+        "vector",
+        "-svg",
+        "/svg",
+        "_svg",
+    )
+
+    @classmethod
+    def supports_svg_output_for_model(cls, model: str) -> bool:
+        """Return True when *model* is known to support native SVG vector output."""
+        low = (model or "").lower()
+        return any(token in low for token in cls._SVG_OUTPUT_MODEL_TOKENS)
+
     @classmethod
     def supports_image_input_for_model(cls, model: str) -> bool:
         """Return True when *model* is known to accept reference images as input.
@@ -302,3 +318,65 @@ class ProviderAdapter(ABC):
         if any(token in low for token in cls._VIDEO_MODEL_TOKENS):
             return "video"
         return "image"
+
+
+_SVG_BLOCK_RE = re.compile(r"<svg\b[^>]*>[\s\S]*?</svg>", re.IGNORECASE)
+
+
+def probe_svg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Parse width and height from an SVG document's root attributes or ``viewBox``.
+
+    Returns ``(width, height)`` when positive numeric dimensions can be
+    determined, or ``None`` if *data* is not a valid SVG document or lacks
+    explicit dimensions.
+    """
+    stripped = data.lstrip()
+    if not stripped.startswith((b"<svg", b"<?xml")) or b"<svg" not in data[:1000]:
+        return None
+    try:
+        root = ET.fromstring(data)
+    except Exception:
+        return None
+    if not root.tag.endswith("svg"):
+        return None
+    w_str = root.attrib.get("width")
+    h_str = root.attrib.get("height")
+    if w_str and h_str and "%" not in w_str and "%" not in h_str:
+        w_clean = re.sub(r"[^\d.]", "", w_str)
+        h_clean = re.sub(r"[^\d.]", "", h_str)
+        if w_clean and h_clean:
+            try:
+                w_val = int(float(w_clean))
+                h_val = int(float(h_clean))
+            except ValueError:
+                w_val = 0
+                h_val = 0
+            if w_val > 0 and h_val > 0:
+                return w_val, h_val
+    viewbox = root.attrib.get("viewBox") or root.attrib.get("viewbox")
+    if viewbox:
+        parts = viewbox.replace(",", " ").split()
+        if len(parts) >= 4:
+            try:
+                w_val = int(float(parts[2]))
+                h_val = int(float(parts[3]))
+            except ValueError:
+                return None
+            if w_val > 0 and h_val > 0:
+                return w_val, h_val
+    return None
+
+
+def extract_inline_svg_documents(text: str) -> list[str]:
+    """Extract deduplicated inline ``<svg>...</svg>`` documents from *text*."""
+    if not text or "<svg" not in text.lower():
+        return []
+    docs: list[str] = []
+    seen: set[str] = set()
+    for match in _SVG_BLOCK_RE.findall(text):
+        cleaned = match.strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        docs.append(cleaned)
+    return docs

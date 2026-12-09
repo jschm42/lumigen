@@ -66,6 +66,33 @@ def test_apply_openrouter_image_config_validates_and_sets_values(app_module) -> 
             image_size="8K",
         )
 
+    for ratio in ("1:4", "4:1", "1:8", "8:1"):
+        ext = app_module.apply_openrouter_image_config(
+            params_json={},
+            provider="openrouter",
+            aspect_ratio=ratio,
+            image_size="0.5k",
+        )
+        assert ext["image_config"]["aspect_ratio"] == ratio
+        assert ext["image_config"]["image_size"] == "0.5K"
+
+    google_cfg = app_module.apply_google_image_config(
+        params_json={},
+        provider="google",
+        google_aspect_ratio="21:9",
+        google_resolution="0.5K",
+    )
+    assert google_cfg["image_config"]["aspect_ratio"] == "21:9"
+    assert google_cfg["image_config"]["image_size"] == "512"
+
+    google_4k = app_module.apply_google_image_config(
+        params_json={},
+        provider="google",
+        google_aspect_ratio="16:9",
+        google_resolution="4k",
+    )
+    assert google_4k["image_config"]["image_size"] == "4K"
+
 
 def test_apply_openrouter_image_config_allow_clear_behavior(app_module) -> None:
     merged = app_module.apply_openrouter_image_config(

@@ -52,6 +52,7 @@ export const useGenerateStore = defineStore('generate', () => {
   const selectedModelConfigId = ref<number | null>(null)
   const aspectRatio = ref<string>('1:1')
   const resolution = ref<string>('1K')
+  const outputFormat = ref<string>('')
   const seed = ref<string>('')
   const selectedStyleId = ref<string | number | null>(null)
   const attachedImages = ref<AttachedImage[]>([])
@@ -120,6 +121,9 @@ export const useGenerateStore = defineStore('generate', () => {
   /** Animations chain frames via reference images, so the model must accept image input. */
   const supportsAnimation = computed(
     () => !isVideoModel.value && (selectedModel.value?.capabilities || []).includes('image_input')
+  )
+  const supportsSvgOutput = computed(
+    () => !isVideoModel.value && (selectedModel.value?.capabilities || []).includes('svg_output')
   )
   const isAnimationMode = computed(() => isAgenticMode.value && agenticKind.value === 'animation')
 
@@ -282,6 +286,7 @@ export const useGenerateStore = defineStore('generate', () => {
     upscaleModel.value = '__none__'
     aspectRatio.value = '1:1'
     resolution.value = '1K'
+    outputFormat.value = ''
 
     // Remove previously locked profile categories, preserve user-selected ones
     selectedCategoryIds.value = selectedCategoryIds.value.filter(
@@ -563,6 +568,7 @@ export const useGenerateStore = defineStore('generate', () => {
         model_config_id: selectedModelConfigId.value,
         aspect_ratio: openRouterAspectRatio.value || aspectRatio.value,
         resolution: resolution.value,
+        output_format: outputFormat.value || undefined,
         image_size: openRouterImageSize.value || undefined,
         fal_aspect_ratio: falAspectRatio.value || undefined,
         fal_resolution: falResolution.value || undefined,
@@ -616,6 +622,7 @@ export const useGenerateStore = defineStore('generate', () => {
         provider: selectedModel.value?.provider,
         aspect_ratio: payload.aspect_ratio,
         resolution: payload.resolution,
+        output_format: payload.output_format,
         n_images: payload.n_images ?? null,
         created_at: new Date().toISOString(),
         session_token: res.session_token,
@@ -726,6 +733,7 @@ export const useGenerateStore = defineStore('generate', () => {
     }
     if (gen.aspect_ratio) aspectRatio.value = gen.aspect_ratio
     if (gen.resolution) resolution.value = gen.resolution
+    outputFormat.value = gen.output_format === 'svg' && supportsSvgOutput.value ? 'svg' : ''
     if (gen.seed !== undefined && gen.seed !== null) seed.value = String(gen.seed)
     isAgenticMode.value = !!gen.is_agentic
     if (gen.is_agentic && gen.agentic_kind) {
@@ -748,6 +756,7 @@ export const useGenerateStore = defineStore('generate', () => {
     selectedModelConfigId,
     aspectRatio,
     resolution,
+    outputFormat,
     seed,
     selectedStyleId,
     attachedImages,
@@ -790,6 +799,7 @@ export const useGenerateStore = defineStore('generate', () => {
     animationTransparent,
     animationOutput,
     supportsAnimation,
+    supportsSvgOutput,
     isAnimationMode,
     availableLlmModels,
     addAttachedImage,

@@ -181,12 +181,24 @@ class ProviderRegistry:
         except Exception:  # pragma: no cover - defensive against third-party adapters
             return False
 
+    def supports_svg_output(self, provider: str, model: str) -> bool:
+        """Return whether *model* on *provider* supports native SVG vector output."""
+        adapter = self._adapters.get(provider)
+        if adapter is None:
+            return False
+        try:
+            return bool(adapter.supports_svg_output_for_model(model))
+        except Exception:  # pragma: no cover - defensive against third-party adapters
+            return False
+
     def capabilities_for(self, provider: str, model: str, explicit_image_input: bool | None = None) -> list[str]:
-        """Return the capability list of a model config (media type plus ``image_input``)."""
+        """Return the capability list of a model config (media type plus ``image_input`` and ``svg_output``)."""
         media_type = self.media_type_for(provider, model)
         capabilities = [media_type]
         if self.supports_image_input(provider, model, explicit_image_input):
             capabilities.append("image_input")
+        if media_type == "image" and self.supports_svg_output(provider, model):
+            capabilities.append("svg_output")
         return capabilities
 
     def _build_policy(self, provider: str) -> ProviderPolicy:

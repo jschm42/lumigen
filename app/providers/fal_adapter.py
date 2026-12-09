@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-import re
-import xml.etree.ElementTree as ET
 from io import BytesIO
 from typing import Any
 
@@ -21,6 +19,7 @@ from app.providers.base import (
     ProviderImage,
     ProviderRateLimitError,
     ProviderServiceUnavailableError,
+    probe_svg_dimensions,
 )
 
 # Curated list of popular FAL.ai image and video generation models returned by list_models
@@ -563,25 +562,9 @@ class FalAdapter(ProviderAdapter):
         except (UnidentifiedImageError, OSError):
             pass
 
-        # If SVG, parse dimensions or viewBox from XML
-        if image_bytes.lstrip().startswith((b"<svg", b"<?xml")) and b"<svg" in image_bytes[:1000]:
-            try:
-                root = ET.fromstring(image_bytes)
-                if root.tag.endswith("svg"):
-                    w_str = root.attrib.get("width")
-                    h_str = root.attrib.get("height")
-                    if w_str and h_str:
-                        w_clean = re.sub(r"[^\d.]", "", w_str)
-                        h_clean = re.sub(r"[^\d.]", "", h_str)
-                        if w_clean and h_clean:
-                            return int(float(w_clean)), int(float(h_clean))
-                    viewbox = root.attrib.get("viewBox") or root.attrib.get("viewbox")
-                    if viewbox:
-                        parts = viewbox.replace(",", " ").split()
-                        if len(parts) >= 4:
-                            return int(float(parts[2])), int(float(parts[3]))
-            except Exception:
-                pass
+        svg_dims = probe_svg_dimensions(image_bytes)
+        if svg_dims is not None:
+            return svg_dims
 
         return fallback_width, fallback_height
 

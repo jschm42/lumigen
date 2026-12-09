@@ -99,7 +99,8 @@ Below is the verified registry of official documentation hubs, key model endpoin
 - **Authentication:** Header `Authorization: Bearer <OPENROUTER_API_KEY>`
 - **Request Mechanics & Gotchas:**
   - Requests typically use the Chat Completions endpoint (`POST https://openrouter.ai/api/v1/chat/completions`) with multimodal modalities parameter `{"modalities": ["image", "text"]}` or direct image generation parameters.
-  - Response parsing: image payload may be returned as markdown image URL or base64 data URL in the completion choice message.
+  - **Gemini Nano Banana 3 (`google/gemini-nano-banana-3`):** Supports `image_config` with `aspect_ratio` (`1:1`, `1:4`, `1:8`, `2:3`, `3:2`, `3:4`, `4:1`, `4:3`, `4:5`, `5:4`, `8:1`, `9:16`, `16:9`, `21:9`), `image_size` (`0.5K`, `1K`, `2K`, `4K`), and layered SVG output (`output_format: "svg"`, `image_config.task: "SVG_LAYERING"`).
+  - Response parsing: image payload may be returned as markdown image URL, base64 data URL (including `data:image/svg+xml;base64,...` or UTF-8 SVG data URL), or inline `<svg>...</svg>` in the completion choice message.
 
 ### 4. OpenAI
 - **Images Guide:** [https://platform.openai.com/docs/guides/images](https://platform.openai.com/docs/guides/images)
@@ -111,12 +112,17 @@ Below is the verified registry of official documentation hubs, key model endpoin
   - Output format can be requested as URL or base64 (`response_format: "b64_json"`).
 
 ### 5. Google Gemini / Imagen
-- **Imagen Generation Guide:** [https://ai.google.dev/gemini-api/docs/image-generation](https://ai.google.dev/gemini-api/docs/image-generation)
+- **Imagen / Gemini Image Generation Guide:** [https://ai.google.dev/gemini-api/docs/image-generation](https://ai.google.dev/gemini-api/docs/image-generation)
+- **Nano Banana 3 Docs:** [https://aistudio.google.com/docs/models/gemini-nano-banana-3](https://aistudio.google.com/docs/models/gemini-nano-banana-3)
 - **REST API Reference:** [https://ai.google.dev/api/rest](https://ai.google.dev/api/rest)
 - **Authentication:** Query param `?key=<GEMINI_API_KEY>` or header `x-goog-api-key: <KEY>`
 - **Request Mechanics & Gotchas:**
-  - Model: `imagen-3.0-generate-002` via `POST https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict`.
-  - Accepts parameters: `aspectRatio` (`"1:1"`, `"3:4"`, `"4:3"`, `"9:16"`, `"16:9"`), `sampleCount`, `personGeneration`, `safetySetting`.
+  - **Gemini Nano Banana 3 (`gemini-nano-banana-3`):** Uses `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent` with `generationConfig.responseModalities = ["TEXT", "IMAGE"]` and `generationConfig.imageConfig`:
+    - `aspectRatio`: `"1:1"`, `"1:4"`, `"1:8"`, `"2:3"`, `"3:2"`, `"3:4"`, `"4:1"`, `"4:3"`, `"4:5"`, `"5:4"`, `"8:1"`, `"9:16"`, `"16:9"`, `"21:9"`.
+    - `imageSize`: `"512"`, `"1K"`, `"2K"`, `"4K"`, `"8K"` (uppercase `K` required; `"0.5K"` maps to `"512"`).
+    - Layered SVG output: `imageConfig.task = "SVG_LAYERING"` returns `inlineData` with `mimeType: "image/svg+xml"` (often alongside a flattened `image/png` preview). Do NOT pass `responseMimeType` alongside `responseModalities: ["TEXT", "IMAGE"]`.
+    - Skip candidate parts with `thought: true` when extracting final outputs.
+  - **Imagen (`imagen-3.0-generate-002`):** Uses `POST https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict`. Accepts `aspectRatio` (`"1:1"`, `"3:4"`, `"4:3"`, `"9:16"`, `"16:9"`), `sampleCount`, `personGeneration`, `safetySetting`.
 
 ### 6. MiniMax / Hailuo AI
 - **Developer Portal:** [https://www.minimaxi.com](https://www.minimaxi.com) / [https://api.minimaxi.chat](https://api.minimaxi.chat)

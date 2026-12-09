@@ -177,7 +177,7 @@ const editingConfig = ref<Partial<ModelConfig>>({
   is_active: true,
   is_default: false,
   supported_aspect_ratios: ['1:1', '16:9', '9:16'],
-  supported_resolutions: ['1K', '2K'],
+  supported_resolutions: ['1K', '2K', '4K'],
 })
 
 onMounted(() => {
@@ -195,7 +195,7 @@ function openNew() {
     is_active: true,
     is_default: false,
     supported_aspect_ratios: ['1:1', '16:9', '9:16'],
-    supported_resolutions: ['1K', '2K'],
+    supported_resolutions: ['1K', '2K', '4K'],
   }
   fillPrices({})
   fillEndpointOptions({})
@@ -292,6 +292,7 @@ async function handleSave() {
       <template #cell-model_identifier="{ row }">
         <span class="font-mono">{{ row.model_identifier }}</span>
         <Badge v-if="row.media_type === 'video'" variant="violet" size="xs" class="ml-1.5">Video</Badge>
+        <Badge v-if="row.capabilities?.includes('svg_output')" variant="sky" size="xs" class="ml-1.5">SVG</Badge>
       </template>
       <template #cell-pricing="{ row }">
         <span class="text-slate-500 dark:text-slate-400">{{ priceSummary(row) }}</span>

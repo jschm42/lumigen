@@ -54,7 +54,12 @@ def build_mcp_server(external_service: ExternalGenerationService) -> MCPServer:
         version=settings.app_version,
     )
 
-    @server.tool(description="List the image models configured in Lumigen.")
+    @server.tool(
+        description=(
+            "List the image models configured in Lumigen, including provider, model ID, "
+            "and capabilities (such as 'image_input' and 'svg_output')."
+        )
+    )
     def list_models() -> dict[str, Any]:
         with db_engine.SessionLocal() as session:
             return {"models": external_service.list_models(session)}
@@ -78,7 +83,9 @@ def build_mcp_server(external_service: ExternalGenerationService) -> MCPServer:
         description=(
             "Generate images from a prompt. 'model' and 'profile' accept an ID or a name; "
             "'model' overrides the profile's model. 'categories' takes IDs or names and "
-            "creates unknown names. 'session' is a session name (or ID): images with the same "
+            "creates unknown names. 'output_format' accepts 'png', 'jpeg', 'webp', or 'svg' "
+            "(for vector-capable models reporting 'svg_output' in capabilities). "
+            "'session' is a session name (or ID): images with the same "
             "name are collected in one Lumigen session, which is created on first use "
             "('session_title' is accepted as an alias). "
             "With wait=true (default) the call returns when the "
@@ -94,6 +101,7 @@ def build_mcp_server(external_service: ExternalGenerationService) -> MCPServer:
         negative_prompt: str | None = None,
         aspect_ratio: str | None = None,
         resolution: str | None = None,
+        output_format: str | None = None,
         n_images: int | None = None,
         seed: int | None = None,
         session: str | None = None,
@@ -110,6 +118,7 @@ def build_mcp_server(external_service: ExternalGenerationService) -> MCPServer:
             negative_prompt=negative_prompt,
             aspect_ratio=aspect_ratio,
             resolution=resolution,
+            output_format=output_format,
             n_images=n_images,
             seed=seed,
             session=session or session_title,

@@ -8,6 +8,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -275,6 +276,11 @@ async def discover_provider_models(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"{provider_name.upper()} models request failed: {exc}",
+        ) from exc
 
     # Annotate every discovered model with the media type it produces so the admin
     # UI can distinguish image from video models (e.g. FAL.ai video models).

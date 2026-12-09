@@ -208,7 +208,10 @@ async def api_generate_submit(
         )
 
     if output_format:
-        overrides["output_format"] = str(output_format).strip().lower().lstrip(".")
+        normalized_fmt = str(output_format).strip().lower().lstrip(".")
+        if normalized_fmt not in {"png", "jpeg", "jpg", "webp", "svg"}:
+            raise HTTPException(status_code=400, detail="Unsupported output format")
+        overrides["output_format"] = normalized_fmt
 
     resolved_model_cfg = None
     if model_config_id:
@@ -319,11 +322,20 @@ async def api_generate_submit(
     # Provider specific sizing & dimension overrides
     if provider_value == "openrouter":
         params_json_copy = dict(profile.params_json or {})
+        effective_image_size = str(image_size or "").strip()
+        if not effective_image_size:
+            existing_cfg = params_json_copy.get("image_config")
+            has_profile_size = isinstance(existing_cfg, dict) and bool(
+                str(existing_cfg.get("image_size") or "").strip()
+            )
+            res_candidate = str(resolution or "").strip().upper()
+            if not has_profile_size and res_candidate in {"0.5K", "2K", "4K"}:
+                effective_image_size = res_candidate
         params_json_with_overrides = apply_openrouter_image_config(
             params_json=params_json_copy,
             provider=provider_value,
             aspect_ratio=aspect_ratio,
-            image_size=image_size,
+            image_size=effective_image_size,
             allow_clear=False,
         )
         overrides["params_json"] = params_json_with_overrides
@@ -683,6 +695,7 @@ def serialize_generation(gen: Any, session_token: str | None = None) -> dict[str
         "profile_name": gen.profile_name,
         "aspect_ratio": req_snapshot.get("aspect_ratio", "1:1"),
         "resolution": req_snapshot.get("resolution", "1K"),
+        "output_format": req_snapshot.get("output_format") or "png",
         "seed": req_snapshot.get("seed"),
         "n_images": req_snapshot.get("n_images"),
         "usage": _generation_usage(gen),
