@@ -11,10 +11,21 @@ const generateStore = useGenerateStore()
 const profilesStore = useProfilesStore()
 
 const VIDEO_DURATIONS = [4, 5, 6, 8, 10].map((seconds) => ({ value: seconds, label: `${seconds}s` }))
-const SVG_OUTPUT_OPTIONS = [
+
+const isNanoBanana3 = computed(() =>
+  (generateStore.selectedModel?.model_identifier || '').toLowerCase().includes('nano-banana-3')
+)
+
+const svgOutputOptions = computed(() => [
   { value: '', label: 'PNG (Raster)' },
-  { value: 'svg', label: 'SVG (Vector)' },
-]
+  { value: 'svg', label: isNanoBanana3.value ? 'SVG (Layered)' : 'SVG (Vector)' },
+])
+
+const svgFormatTooltip = computed(() =>
+  isNanoBanana3.value
+    ? 'Nano Banana 3 generates layered SVGs with editable text and embedded raster layers (not pure vector paths).'
+    : undefined
+)
 
 const modelOptions = computed(() => [
   { value: '', label: 'Select model...' },
@@ -188,19 +199,20 @@ const selectedCategorySummaryTitle = computed(() => {
       </label>
     </div>
 
-    <!-- SVG output format selector: shown for vector-capable models (e.g. Nano Banana 3) -->
+    <!-- SVG output format selector: shown for SVG-capable models (e.g. Nano Banana 3) -->
     <div
       v-if="generateStore.supportsSvgOutput"
       class="flex items-center gap-2 rounded-xl border border-sky-300/70 bg-sky-50/70 px-2.5 py-1.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200"
+      :title="svgFormatTooltip"
       data-testid="svg-format-controls"
     >
       <Shapes class="size-3.5 shrink-0" aria-hidden="true" />
       <span class="font-semibold">Format</span>
       <Select
         v-model="generateStore.outputFormat"
-        :options="SVG_OUTPUT_OPTIONS"
+        :options="svgOutputOptions"
         size="sm"
-        class="w-32"
+        class="w-36"
         aria-label="Output format"
         data-testid="output-format-select"
       />
